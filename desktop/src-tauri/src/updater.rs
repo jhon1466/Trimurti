@@ -178,7 +178,12 @@ pub fn dotnet_env(cmd: &mut Command) {
 }
 
 fn build(root: &Path, dotnet: &Path, commit: &str) -> Result<(), String> {
-    let csproj = root.join("src").join("Trimūrti.Server").join("Trimūrti.Server.csproj");
+    let project = root.join("src").join("Trimūrti.Server");
+    let csproj = project.join("Trimūrti.Server.csproj");
+    // Files extracted from the GitHub ZIP keep the archive's old timestamps, so an incremental build sees them as
+    // older than the previous outputs and skips compiling. Clear bin/obj so every new commit is really rebuilt.
+    let _ = fs::remove_dir_all(project.join("bin"));
+    let _ = fs::remove_dir_all(project.join("obj"));
     let mut cmd = Command::new(dotnet);
     cmd.arg("publish")
         .arg(&csproj)
