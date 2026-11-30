@@ -278,6 +278,9 @@ public sealed class SourceGameConfig
         return ids.ToArray();
     }
 
+    /// <summary>Club items (ItemCfg type 17): the client routes them to GuildData.ModifyCoin, which crashes without a guild.</summary>
+    public static readonly IReadOnlySet<long> ClubItemIds = new HashSet<long> { 52001, 52002, 52003 };
+
     public static readonly IReadOnlySet<long> ValidCurrencyIds = new HashSet<long>
     {
         1, 2, 4, 5, 6, 12, 14, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,

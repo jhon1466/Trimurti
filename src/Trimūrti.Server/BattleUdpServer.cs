@@ -60,6 +60,11 @@ public sealed class BattleUdpServer(BattleResultStore results, ILogger<BattleUdp
         public int FragPending = -1;
         public ulong BattleId;
         public readonly ConcurrentDictionary<uint, PendingSeg> SndBuf = new();
+        /// <summary>KCP receive window: next expected sn and out-of-order segments (sn → frg, data).</summary>
+        public uint? RcvNxt;
+        public readonly Dictionary<uint, (byte Frg, byte[] Data)> RcvBuf = [];
+        /// <summary>Battle this session already answered "ready" for (one 131/125 entry per battle).</summary>
+        public ulong ReadyBattle;
     }
 
     private static bool SnLt(uint a, uint b) => unchecked(b - a) is > 0 and < 0x80000000;
@@ -179,10 +184,10 @@ public sealed class BattleUdpServer(BattleResultStore results, ILogger<BattleUdp
             off += 24 + len;
 
             // Server sn must start at the client's rcv_nxt or the client drops our segments as old.
-            if (!st.SnAligned && cmd == KcpPush) { st.SnAligned = true; st.Sn = sn - 1; }
+            if (!st.SnAligned && cmd == KcpPush) { st.SnAligned = true; st.Sn = sn - 1; st.AckUna = sn; }
             if (cmd == KcpAck)
             {
-                st.AckUna = Math.Max(st.AckUna, una);
+                // The client's una acknowledges OUR segments; our own una (AckUna) only follows the receive window.
                 st.SndBuf.TryRemove(sn, out _);
                 foreach (var s in st.SndBuf.Keys) if (SnLt(s, una)) st.SndBuf.TryRemove(s, out _);
                 continue;
@@ -190,16 +195,26 @@ public sealed class BattleUdpServer(BattleResultStore results, ILogger<BattleUdp
             foreach (var s in st.SndBuf.Keys) if (SnLt(s, una)) st.SndBuf.TryRemove(s, out _);
             if (cmd == KcpPush && payload.Length > 0)
             {
-                st.AckUna = Math.Max(st.AckUna, sn + 1);
+                // Every push is acknowledged, but each sn is delivered once and in order (Alpha-Persei battle_server
+                // rcv_nxt/rcv_buf). A client retransmission (our ack arrived late) used to be handled again: a repeated
+                // "player ready" sent a second start-match and the hero spawned twice (chapter 3-3 after its story).
                 SendKcp(st, KcpAck, [], sn, ts);
-                if (frg > 0) { st.FragBuffer = [.. st.FragBuffer, .. payload]; st.FragPending = frg; }
-                else if (st.FragPending > 0)
+                st.RcvNxt ??= sn;
+                if (SnLt(sn, st.RcvNxt.Value)) continue;              // already delivered
+                if (!st.RcvBuf.ContainsKey(sn) && st.RcvBuf.Count < 256) st.RcvBuf[sn] = (frg, payload);
+                while (st.RcvBuf.Remove(st.RcvNxt.Value, out var next))
                 {
-                    var full = st.FragBuffer.Concat(payload).ToArray();
-                    st.FragBuffer = []; st.FragPending = -1;
-                    HandleFrame(st, full);
+                    st.RcvNxt = unchecked(st.RcvNxt.Value + 1);
+                    if (next.Frg > 0) { st.FragBuffer = [.. st.FragBuffer, .. next.Data]; st.FragPending = next.Frg; }
+                    else if (st.FragPending > 0)
+                    {
+                        var full = st.FragBuffer.Concat(next.Data).ToArray();
+                        st.FragBuffer = []; st.FragPending = -1;
+                        HandleFrame(st, full);
+                    }
+                    else HandleFrame(st, next.Data);
                 }
-                else HandleFrame(st, payload);
+                st.AckUna = st.RcvNxt.Value;
             }
             else if (cmd is KcpWask or KcpWins) SendKcp(st, KcpAck, [], uint.MaxValue, ts);
         }
@@ -248,6 +263,14 @@ public sealed class BattleUdpServer(BattleResultStore results, ILogger<BattleUdp
                 var battleId = f.GetValueOrDefault(2);
                 if (battleId > 0) st.BattleId = battleId;
                 SendFrame(st, OpAckPlayerReady, Pb(1, battleId > 0 ? battleId : 1), 2, rpc);
+                // One start-match per battle: a second "ready" for the same battle only gets its ack, never another
+                // entry (each start-match makes the client spawn the player again).
+                if (st.ReadyBattle == st.BattleId && st.BattleId != 0)
+                {
+                    logger.LogInformation("Battle UDP repeated ready ignored battle={Battle}", st.BattleId);
+                    break;
+                }
+                st.ReadyBattle = st.BattleId;
                 SendFrame(st, OpStartMatch, [], 0, 0);
                 logger.LogInformation("Battle UDP ready battle={Battle}", st.BattleId);
                 break;

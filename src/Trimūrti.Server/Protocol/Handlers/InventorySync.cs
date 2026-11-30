@@ -30,7 +30,7 @@ internal static class InventorySync
         }
         // Items spent down to 0 may have no row any more: they are sent as 0 so the client clears them. Entities (heroes,
         // sigils, servants…) are not stackable items and have their own pushes below.
-        var items = ids.Where(id => inv.ContainsKey(id) || SourceGameConfig.ValidCurrencyIds.Contains(id) || Config.ItemTypes.ContainsKey(id))
+        var items = ids.Where(id => !SourceGameConfig.ClubItemIds.Contains(id)).Where(id => inv.ContainsKey(id) || SourceGameConfig.ValidCurrencyIds.Contains(id) || Config.ItemTypes.ContainsKey(id))
             .Order().Select(id => (object)new Dictionary<string, object?>
         {
             ["id"] = (uint)id, ["num"] = (uint)Math.Clamp(inv.GetValueOrDefault(id), 0, uint.MaxValue), ["time_valid"] = 0u

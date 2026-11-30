@@ -199,7 +199,7 @@ public sealed class LoginBootstrap(GameAccountRepository accounts, ProtoCodec co
             .ToArray();
 
         var materials = state.Inventory
-            .Where(x => x.Source == "material" && x.Count > 0 && validItemIds.Contains(x.Id) && !validCurrencyIds.Contains(x.Id))
+            .Where(x => x.Source == "material" && x.Count > 0 && validItemIds.Contains(x.Id) && !SourceGameConfig.ClubItemIds.Contains(x.Id) && !validCurrencyIds.Contains(x.Id))
             .Select(x => (object?)new Dictionary<string, object?> { ["id"] = x.Id, ["num"] = x.Count, ["time_valid"] = 0u })
             .ToArray();
 
@@ -621,11 +621,19 @@ public sealed class LoginBootstrap(GameAccountRepository accounts, ProtoCodec co
         return frames;
     }
 
+    /// <summary>Main-chapter stage ids the client's BattleStageData knows. Other stages (hero trials, events…) are stored
+    /// in the chapter table too, but sending them in 24009 makes BattleStageAction index a nil stage cfg and hang loading.</summary>
+    private static readonly Lazy<HashSet<long>> ValidChapterStages = new(() =>
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Data", "Configs", "valid_chapter_stage_ids.json");
+        return System.Text.Json.JsonSerializer.Deserialize<HashSet<long>>(File.ReadAllText(path)) ?? [];
+    });
+
     /// <summary>sc_24009 cleared stages with stars, straight from the chapter table (empty for a new account).
     /// BattleStageData:CalcChapterStarCnt always sums stars[1..3] without nil checks, so star_list must have at least 3 entries.</summary>
     public static byte[] ChapterProgress(ProtoCodec codec, IReadOnlyList<LobbyChapter> chapters) => codec.Encode("sc_24009", new Dictionary<string, object?>
     {
-        ["user_chapter_list"] = chapters.Select(chapter => (object?)new Dictionary<string, object?>
+        ["user_chapter_list"] = chapters.Where(chapter => ValidChapterStages.Value.Contains(chapter.Id)).Select(chapter => (object?)new Dictionary<string, object?>
         {
             ["id"] = chapter.Id,
             ["star_list"] = Enumerable.Range(0, Math.Max(3, chapter.Stars.Count))
