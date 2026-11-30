@@ -188,7 +188,7 @@ public sealed class GachaSystem(GameAccountRepository accounts, SourceGameConfig
                         if (s.History.Count > 500) s.History.RemoveRange(0, s.History.Count - 500);
                         await accounts.SetJsonAsync(uid, "draw_v1", s, ct);
                         var srv = (ushort)(r.ServerIndex + 1);
-                        var frames = await InventorySync.FramesAsync(accounts, codec, r, [cost.Item1, Resonance], ct);
+                        var frames = await InventorySync.FramesAsync(accounts, codec, r, got.Append(cost.Item1).Append(Resonance), ct);
                         frames.Add(new GameResponse(14019, 0, srv, codec.Encode("sc_14019", new Dictionary<string, object?>
                         { ["piece_list"] = (await accounts.GetHeroPiecesAsync(uid, ct)).Select(x => (object)new Dictionary<string, object?> { ["id"] = (uint)x.Hero, ["num"] = (uint)x.Num }).ToArray() })));
                         frames.Add(new GameResponse(16015, 0, srv, (await LoginFrameAsync(uid, ct)).Item2));

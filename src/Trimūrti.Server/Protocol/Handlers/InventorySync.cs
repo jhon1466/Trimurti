@@ -29,15 +29,55 @@ internal static class InventorySync
             }
         }
         // Items spent down to 0 may have no row any more: they are sent as 0 so the client clears them. Entities (heroes,
-        // sigils, servants…) are not stackable items and have their own pushes.
+        // sigils, servants…) are not stackable items and have their own pushes below.
         var items = ids.Where(id => inv.ContainsKey(id) || SourceGameConfig.ValidCurrencyIds.Contains(id) || Config.ItemTypes.ContainsKey(id))
             .Order().Select(id => (object)new Dictionary<string, object?>
         {
             ["id"] = (uint)id, ["num"] = (uint)Math.Clamp(inv.GetValueOrDefault(id), 0, uint.MaxValue), ["time_valid"] = 0u
         }).ToArray();
-        if (items.Length == 0) return frames;
         ushort srv = (ushort)(request.ServerIndex + 1);
-        frames.Add(new GameResponse(17023, 0, srv, codec.Encode("sc_17023", new Dictionary<string, object?> { ["normal_items"] = items })));
+        if (items.Length > 0)
+            frames.Add(new GameResponse(17023, 0, srv, codec.Encode("sc_17023", new Dictionary<string, object?> { ["normal_items"] = items })));
+
+        // Entity live sync: whenever any flow (gacha, mail, gift boxes, tasks, shop, stage drops) grants a hero, skin,
+        // piece, weapon servant or sigil, push its authoritative record so the client unlocks/shows it immediately.
+        var heroIds = ids.Where(ItemKinds.IsHero).ToHashSet();
+        foreach (var skinId in ids.Where(ItemKinds.IsSkin))
+            if (ItemKinds.HeroForSkin(skinId) is > 0 and var hid) heroIds.Add(hid);
+        foreach (var heroId in heroIds.Order())
+            if (await LoginBootstrap.BuildSingleHeroNetRecAsync(accounts, request.AccountId, heroId, ct) is { } heroRec)
+                frames.Add(new GameResponse(14007, 0, srv, codec.Encode("sc_14007", new Dictionary<string, object?> { ["hero"] = heroRec })));
+
+        if (ids.Any(ItemKinds.IsPiece))
+        {
+            var pieces = await accounts.GetHeroPiecesAsync(request.AccountId, ct);
+            frames.Add(new GameResponse(14019, 0, srv, codec.Encode("sc_14019", new Dictionary<string, object?>
+            {
+                ["piece_list"] = pieces.Select(p => (object)new Dictionary<string, object?> { ["id"] = (uint)p.Hero, ["num"] = (uint)p.Num }).ToArray()
+            })));
+        }
+
+        if (ids.Any(ItemKinds.IsServant))
+        {
+            var servants = await accounts.GetServantRowsAsync(request.AccountId, ct);
+            frames.Add(new GameResponse(46011, 0, srv, codec.Encode("sc_46011", new Dictionary<string, object?>
+            {
+                ["servant_list"] = servants.Select(s => (object)new Dictionary<string, object?>
+                {
+                    ["uid"] = (ulong)s.Uid, ["id"] = (uint)s.Prefab, ["stage"] = (uint)s.Stage, ["is_locked"] = s.Lock ? 1u : 0u
+                }).ToArray()
+            })));
+        }
+
+        if (ids.Any(ItemKinds.IsSigil))
+        {
+            var sigils = await accounts.GetSigilsAsync(request.AccountId, ct);
+            frames.Add(new GameResponse(13009, 0, srv, codec.Encode("sc_13009", new Dictionary<string, object?>
+            {
+                ["equip_list"] = sigils.Select(SigilSystem.EquipRec).ToArray(),
+                ["is_init"] = 0u
+            })));
+        }
         return frames;
     }
 

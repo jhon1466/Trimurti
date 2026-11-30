@@ -32,14 +32,17 @@ public static class ItemKinds
         return (heroes, equips, race, servants, recovery);
     });
 
-    private static readonly Lazy<HashSet<long>> SkinIds = new(() =>
+    private static readonly Lazy<Dictionary<long, long>> SkinHeroMap = new(() =>
     {
-        var set = new HashSet<long>();
+        var map = new Dictionary<long, long>();
         if (new SourceGameConfig().Get("skin_hero_map.json") is { } m)
-            foreach (var p in m.EnumerateObject()) if (long.TryParse(p.Name, out var id) && id >= 100000) set.Add(id);
-        return set;
+            foreach (var p in m.EnumerateObject())
+                if (long.TryParse(p.Name, out var id) && id >= 100000 && p.Value.TryGetInt64(out var heroId) && heroId > 0)
+                    map[id] = heroId;
+        return map;
     });
-    public static bool IsSkin(long id) => SkinIds.Value.Contains(id);
+    public static bool IsSkin(long id) => SkinHeroMap.Value.ContainsKey(id);
+    public static long HeroForSkin(long id) => SkinHeroMap.Value.GetValueOrDefault(id);
     public static bool IsHero(long id) => Data.Value.Heroes.ContainsKey(id);
     public static bool IsPiece(long id) => id is > 10000 and < 20000 && Data.Value.Heroes.ContainsKey(id - 10000);
     public static bool IsSigil(long id) => Data.Value.Equips.Contains(id);
