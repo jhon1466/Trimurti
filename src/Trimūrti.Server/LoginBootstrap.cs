@@ -182,11 +182,14 @@ public sealed class LoginBootstrap(GameAccountRepository accounts, ProtoCodec co
         var dbCurrencyMap = state.Inventory
             .Where(x => x.Source == "currency" && validCurrencyIds.Contains(x.Id))
             .ToDictionary(x => x.Id, x => x.Count);
+        var (userLevel, userTotalExp) = sourceConfig.NormalizeUserProgress(state.Profile.Level, state.Profile.Experience);
         var currencies = validCurrencyIds
             .Select(id => (object?)new Dictionary<string, object?>
             {
                 ["id"] = id,
-                ["num"] = dbCurrencyMap.TryGetValue(id, out var count) && count > 0 ? count : 99_999_999L,
+                ["num"] = id == 12
+                    ? userTotalExp
+                    : dbCurrencyMap.GetValueOrDefault(id, 0L),
                 ["time_valid"] = 0u
             })
             // Other client currencies (ItemCfg type 1) only with what the player really has.
@@ -263,8 +266,8 @@ public sealed class LoginBootstrap(GameAccountRepository accounts, ProtoCodec co
             (34023, monthCardState),
             (34101, bigCardState),
             (12033, codec.Encode("sc_12033", new Dictionary<string, object?> { ["month"] = (uint)birthMonth, ["day"] = (uint)birthDay })),
-            (12009, codec.Encode("sc_12009", new Dictionary<string, object?> { ["user_level"] = (uint)Math.Max(state.Profile.Level, 100) })),
-            (23009, codec.Encode("sc_23009", new Dictionary<string, object?> { ["total_exp"] = sourceConfig.GetMaxUserTotalExp(), ["nick"] = state.Profile.Nickname, ["hero_num"] = state.Heroes.Count, ["plot_progress"] = state.Profile.PlotProgress is > 0 and < 20_000_000 ? state.Profile.PlotProgress : 1030007, ["is_changed_nick"] = 1, ["system_change_nick_times"] = 0 })),
+            (12009, codec.Encode("sc_12009", new Dictionary<string, object?> { ["user_level"] = (uint)userLevel })),
+            (23009, codec.Encode("sc_23009", new Dictionary<string, object?> { ["total_exp"] = userTotalExp, ["nick"] = state.Profile.Nickname, ["hero_num"] = state.Heroes.Count, ["plot_progress"] = state.Profile.PlotProgress is > 0 and < 20_000_000 ? state.Profile.PlotProgress : 1030007, ["is_changed_nick"] = 1, ["system_change_nick_times"] = 0 })),
             (32009, codec.Encode("sc_32009", new Dictionary<string, object?>
             {
                 ["sign"] = lobby.Sign ?? "",

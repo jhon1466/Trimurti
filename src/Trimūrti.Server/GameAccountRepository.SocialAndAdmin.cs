@@ -523,7 +523,7 @@ public sealed partial class GameAccountRepository
             }
             if (level is int lvl and >= 1 and <= 100)
             {
-                var exp = lvl >= 100 ? 10_000_000L : (long)lvl * 100_000L;
+                var exp = SharedConfig.GetUserTotalExpForLevel(lvl);
                 sets.Add("level=$lvl, exp=$exp");
                 cmd.Parameters.AddWithValue("$lvl", lvl);
                 cmd.Parameters.AddWithValue("$exp", exp);

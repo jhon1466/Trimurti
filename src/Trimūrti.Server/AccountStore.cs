@@ -86,9 +86,10 @@ public sealed class AccountStore
                     command.Transaction = transaction;
                     var seed = LoadSeed();
                     var settings = seed.GetProperty("settings");
-                    command.CommandText = "INSERT INTO users(uid, account, nick, level, exp, hero_num, plot_progress, portrait, icon_frame, register_ts) VALUES($uid,$login,$login,100,10000000,1,0,$portrait,$frame,$created)";
+                    command.CommandText = "INSERT INTO users(uid, account, nick, level, exp, hero_num, plot_progress, portrait, icon_frame, register_ts) VALUES($uid,$login,$login,100,$exp,1,0,$portrait,$frame,$created)";
                     command.Parameters.AddWithValue("$uid", uid);
                     command.Parameters.AddWithValue("$login", login);
+                    command.Parameters.AddWithValue("$exp", new SourceGameConfig().GetMaxUserTotalExp());
                     command.Parameters.AddWithValue("$portrait", settings.GetProperty("profile_avatar_default").GetInt32());
                     command.Parameters.AddWithValue("$frame", settings.GetProperty("profile_avatar_frame_default").GetInt32());
                     command.Parameters.AddWithValue("$created", now.ToUnixTimeSeconds());

@@ -156,7 +156,10 @@ public sealed class GachaSystem(GameAccountRepository accounts, SourceGameConfig
                         var main = L(p.GetProperty(ten ? "ten" : "once"));
                         var alt = L(p.GetProperty(ten ? "ten_alt" : "once_alt"));
                         var mainCost = (main[0], ten ? (long)Math.Ceiling(main[1] * p.GetProperty("discount").GetInt32() / 100.0) : main[1]);
-                        var sent = b.TryGetValue("cost", out var cv) && cv is IReadOnlyDictionary<string, object?> cd ? ((long)HandlerHelpers.ReadUInt(cd, "item_id"), (long)HandlerHelpers.ReadUInt(cd, "item_num")) : (0L, 0L);
+                        var sent = b.TryGetValue("cost", out var cv) && cv is IReadOnlyDictionary<string, object?> cd
+                            ? ((long)HandlerHelpers.ReadUInt(cd, "item_id", HandlerHelpers.ReadUInt(cd, "id")),
+                               (long)HandlerHelpers.ReadUInt(cd, "item_num", HandlerHelpers.ReadUInt(cd, "num")))
+                            : (0L, 0L);
                         var cost = alt.Count >= 2 && sent.Item1 == alt[0] ? (alt[0], alt[1]) : mainCost;
                         var got = new List<long>();
                         for (var i = 0; i < n; i++)

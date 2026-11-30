@@ -208,15 +208,24 @@ public sealed partial class GameAccountRepository
             await using (var user = connection.CreateCommand())
             {
                 user.Transaction = tx;
-                user.CommandText = "SELECT COALESCE(exp,0) FROM users WHERE uid=$u";
+                user.CommandText = "SELECT COALESCE(level,1), COALESCE(exp,0) FROM users WHERE uid=$u";
                 user.Parameters.AddWithValue("$u", uid);
-                totalExp = Convert.ToInt64(await user.ExecuteScalarAsync(ct) ?? 0L) + Math.Max(0, userExp);
+                await using var ur = await user.ExecuteReaderAsync(ct);
+                var curLevel = 1;
+                var curExp = 0L;
+                if (await ur.ReadAsync(ct))
+                {
+                    curLevel = ur.GetInt32(0);
+                    curExp = ur.GetInt64(1);
+                }
+                var (_, baseExp) = SharedConfig.NormalizeUserProgress(curLevel, curExp);
+                totalExp = Math.Min(SharedConfig.GetMaxUserTotalExp(), baseExp + Math.Max(0, userExp));
                 level = levelForExp(totalExp);
             }
             await using (var user = connection.CreateCommand())
             {
                 user.Transaction = tx;
-                user.CommandText = "UPDATE users SET exp=$e, level=MAX(COALESCE(level,1),$l) WHERE uid=$u";
+                user.CommandText = "UPDATE users SET exp=$e, level=$l WHERE uid=$u";
                 user.Parameters.AddWithValue("$e", totalExp); user.Parameters.AddWithValue("$l", level); user.Parameters.AddWithValue("$u", uid);
                 await user.ExecuteNonQueryAsync(ct);
             }

@@ -19,6 +19,15 @@ internal static class InventorySync
         if (ids.Count == 0) return frames;
         var inv = (await accounts.GetInventoryAsync(request.AccountId, ct))
             .Where(x => ids.Contains(x.Id)).GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.Sum(x => x.Count));
+        if (ids.Contains(12))
+        {
+            var profile = await accounts.GetProfileAsync(request.AccountId, ct);
+            if (profile is not null)
+            {
+                var (_, totalExp) = Config.NormalizeUserProgress(profile.Level, profile.Experience);
+                inv[12] = totalExp;
+            }
+        }
         // Items spent down to 0 may have no row any more: they are sent as 0 so the client clears them. Entities (heroes,
         // sigils, servants…) are not stackable items and have their own pushes.
         var items = ids.Where(id => inv.ContainsKey(id) || SourceGameConfig.ValidCurrencyIds.Contains(id) || Config.ItemTypes.ContainsKey(id))

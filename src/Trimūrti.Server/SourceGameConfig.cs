@@ -137,17 +137,72 @@ public sealed class SourceGameConfig
         return result;
     }
 
+    /// <summary>Ordered (level, exp-to-next) entries from user_level_setting.json.</summary>
+    private (int Level, long Exp)[] LoadUserLevelCurve()
+    {
+        if (Get("user_level_setting.json") is not { ValueKind: JsonValueKind.Object } cfg) return [];
+        return cfg.EnumerateObject()
+            .Select(p => (Level: int.TryParse(p.Name, out var l) ? l : 0, Exp: p.Value.TryGetInt64(out var e) ? e : 0))
+            .Where(x => x.Level > 0)
+            .OrderBy(x => x.Level)
+            .ToArray();
+    }
+
     /// <summary>Cumulative experience needed to reach the max player level (exp of levels 1..max-1).
     /// Sending more than this makes the profile view look up a level beyond the table and crash.</summary>
     public long GetMaxUserTotalExp()
     {
-        if (Get("user_level_setting.json") is not { ValueKind: JsonValueKind.Object } cfg) return 295_372;
-        var levels = cfg.EnumerateObject()
-            .Select(p => (Level: int.TryParse(p.Name, out var l) ? l : 0, Exp: p.Value.TryGetInt64(out var e) ? e : 0))
-            .Where(x => x.Level > 0).ToList();
-        if (levels.Count == 0) return 295_372;
-        var max = levels.Max(x => x.Level);
+        var levels = LoadUserLevelCurve();
+        if (levels.Length == 0) return 295_372;
+        var max = levels[^1].Level;
         return levels.Where(x => x.Level < max).Sum(x => x.Exp);
+    }
+
+    /// <summary>Cumulative experience required to reach <paramref name="level"/> (1 = 0, max = GetMaxUserTotalExp()).</summary>
+    public long GetUserTotalExpForLevel(int level)
+    {
+        var levels = LoadUserLevelCurve();
+        if (levels.Length == 0) return level >= 100 ? 295_372 : Math.Max(0, level - 1) * 10L;
+        var clamped = Math.Clamp(level, levels[0].Level, levels[^1].Level);
+        long acc = 0;
+        foreach (var (lv, exp) in levels)
+        {
+            if (lv >= clamped) break;
+            acc += exp;
+        }
+        return acc;
+    }
+
+    /// <summary>Player level corresponding to a cumulative experience total.</summary>
+    public int GetUserLevelForExp(long totalExp)
+    {
+        var levels = LoadUserLevelCurve();
+        if (levels.Length == 0) return 1;
+        long acc = 0;
+        var level = levels[0].Level;
+        for (var i = 0; i < levels.Length - 1; i++)
+        {
+            acc += levels[i].Exp;
+            if (totalExp >= acc) level = levels[i + 1].Level;
+            else break;
+        }
+        return level;
+    }
+
+    /// <summary>Normalizes stored (level, exp) against user_level_setting.json so legacy inflated exp values
+    /// (e.g. 10_000_000 or level*100_000) snap cleanly to the stored level without overflowing the client table.</summary>
+    public (int Level, long TotalExp) NormalizeUserProgress(int level, long exp)
+    {
+        var levels = LoadUserLevelCurve();
+        var minLv = levels.Length > 0 ? levels[0].Level : 1;
+        var maxLv = levels.Length > 0 ? levels[^1].Level : 100;
+        var lv = Math.Clamp(level <= 0 ? minLv : level, minLv, maxLv);
+        var minExp = GetUserTotalExpForLevel(lv);
+        var maxExp = GetMaxUserTotalExp();
+        if (lv >= maxLv) return (maxLv, maxExp);
+        var nextExp = GetUserTotalExpForLevel(lv + 1);
+        var normalizedExp = exp >= minExp && exp < nextExp ? exp : minExp;
+        return (lv, Math.Clamp(normalizedExp, 0, maxExp));
     }
 
     public IReadOnlyList<uint> GetAllSceneIds()

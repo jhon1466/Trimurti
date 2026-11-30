@@ -1442,6 +1442,34 @@ public sealed partial class GameAccountRepository
 
     private static async Task GrantInTxAsync(SqliteConnection connection, SqliteTransaction transaction, long uid, long itemId, long count, long now, CancellationToken cancellationToken)
     {
+        if (itemId == 12 && count > 0)
+        {
+            var curLevel = 1;
+            var curExp = 0L;
+            await using (var read = connection.CreateCommand())
+            {
+                read.Transaction = transaction;
+                read.CommandText = "SELECT COALESCE(level,1), COALESCE(exp,0) FROM users WHERE uid=$uid";
+                read.Parameters.AddWithValue("$uid", uid);
+                await using var r = await read.ExecuteReaderAsync(cancellationToken);
+                if (await r.ReadAsync(cancellationToken))
+                {
+                    curLevel = r.GetInt32(0);
+                    curExp = r.GetInt64(1);
+                }
+            }
+            var (_, baseExp) = SharedConfig.NormalizeUserProgress(curLevel, curExp);
+            var nextExp = Math.Min(SharedConfig.GetMaxUserTotalExp(), baseExp + count);
+            var nextLevel = SharedConfig.GetUserLevelForExp(nextExp);
+            await using var up = connection.CreateCommand();
+            up.Transaction = transaction;
+            up.CommandText = "UPDATE users SET exp=$exp, level=$lvl WHERE uid=$uid";
+            up.Parameters.AddWithValue("$exp", nextExp);
+            up.Parameters.AddWithValue("$lvl", nextLevel);
+            up.Parameters.AddWithValue("$uid", uid);
+            await up.ExecuteNonQueryAsync(cancellationToken);
+            return;
+        }
         if (await GrantEntityInTxAsync(connection, transaction, uid, itemId, count, now, cancellationToken)) return;
         var table = await ResolveTableInTxAsync(connection, transaction, itemId, cancellationToken);
         var other = table == "currency" ? "material" : "currency";
