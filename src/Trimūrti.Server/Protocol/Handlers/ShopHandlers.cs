@@ -147,24 +147,27 @@ public sealed class ShopSystem(GameAccountRepository accounts, SourceGameConfig 
         return (s, level);
     }
 
-    private List<long> ShopShelf(State s, int shop) =>
-        DynamicByShop.TryGetValue(shop, out var dyn) ? dyn.Select(x => x.GoodsId).ToList()
+    // Goods of skins the player already owns are left out of the skin shops (shelf and 20007 cfg). The client takes a
+    // skin's shop cfg "dlc" (always 0 here, truthy in Lua) as its DLC id; with no cfg the skin falls back to its
+    // matched DLC scene, so the scene card of owned skins opens the scene instead of failing on dlcItemID_ss.
+    private List<long> ShopShelf(State s, int shop, IReadOnlySet<long> owned) =>
+        DynamicByShop.TryGetValue(shop, out var dyn) ? dyn.Where(x => !owned.Contains(x.SkinId)).Select(x => x.GoodsId).ToList()
         : Rolling(shop) ? s.Rolled.GetValueOrDefault(shop, [])
         : ByShop.GetValueOrDefault(shop, []).Select(x => x.Id).ToList();
 
-    private object ShopInfo(State s, int shop) => new Dictionary<string, object?>
+    private object ShopInfo(State s, int shop, IReadOnlySet<long> owned) => new Dictionary<string, object?>
     {
         ["shop_id"] = (uint)shop, ["refresh_times"] = (uint)s.Refreshes.GetValueOrDefault(shop), ["is_need_tag"] = false,
-        ["goods_list"] = ShopShelf(s, shop)
+        ["goods_list"] = ShopShelf(s, shop, owned)
             .Select(id => (object)new Dictionary<string, object?> { ["goods_id"] = (uint)id, ["buy_times"] = (uint)(s.Bought.GetValueOrDefault(id)?.Times ?? 0), ["next_refresh_timestamp"] = (uint)(s.Bought.GetValueOrDefault(id)?.Reset ?? 0) }).ToArray()
     };
 
-    private (uint, byte[]) DynamicCfgFrame()
+    private (uint, byte[]) DynamicCfgFrame(IReadOnlySet<long> owned)
     {
         var list = DynamicByShop.OrderBy(kv => kv.Key).Select(kv => (object)new Dictionary<string, object?>
         {
             ["shop_id"] = (uint)kv.Key,
-            ["goods_list"] = kv.Value.Select(g => (object)new Dictionary<string, object?>
+            ["goods_list"] = kv.Value.Where(g => !owned.Contains(g.SkinId)).Select(g => (object)new Dictionary<string, object?>
             {
                 ["goods_id"] = (uint)g.GoodsId,
                 ["shop_sort"] = (uint)g.Sort,
@@ -196,15 +199,19 @@ public sealed class ShopSystem(GameAccountRepository accounts, SourceGameConfig 
     }
 
     public async Task<IReadOnlyList<(uint, byte[])>> LoginFramesAsync(long uid, CancellationToken ct) =>
-        [DynamicCfgFrame(), await LoginFrameAsync(uid, ct)];
+        [DynamicCfgFrame(await OwnedSkinsAsync(uid, ct)), await LoginFrameAsync(uid, ct)];
+
+    private async Task<IReadOnlySet<long>> OwnedSkinsAsync(long uid, CancellationToken ct) =>
+        (await accounts.GetUnlockedSkinsAsync(uid, ct)).ToHashSet();
 
     public async Task<(uint, byte[])> LoginFrameAsync(long uid, CancellationToken ct)
     {
         var (s, _) = await LoadAsync(uid, ct);
+        var owned = await OwnedSkinsAsync(uid, ct);
         await accounts.SetJsonAsync(uid, "shop_v1", s, ct);
         var shops = Cfg.GetProperty("shops").EnumerateObject().Select(p => int.Parse(p.Name))
             .Concat(ByShop.Keys).Concat(DynamicByShop.Keys).Distinct().Order();
-        return (20009, codec.Encode("sc_20009", new Dictionary<string, object?> { ["shop_item_list"] = shops.Select(id => ShopInfo(s, id)).ToArray() }));
+        return (20009, codec.Encode("sc_20009", new Dictionary<string, object?> { ["shop_item_list"] = shops.Select(id => ShopInfo(s, id, owned)).ToArray() }));
     }
 
     private JsonElement Buy(int count) { var rows = Cfg.GetProperty("buy"); var key = Math.Min(count + 1, rows.EnumerateObject().Count()).ToString(); return rows.GetProperty(key); }
@@ -216,6 +223,7 @@ public sealed class ShopSystem(GameAccountRepository accounts, SourceGameConfig 
         var b = r.Body;
         var srv = (ushort)(r.ServerIndex + 1);
         var (s, level) = await LoadAsync(uid, ct);
+        var ownedBefore = await OwnedSkinsAsync(uid, ct);
         var reply = new Dictionary<string, object?> { ["result"] = 0u };
         var costs = new List<(long, long)>();
         var grants = new List<(long, long)>();
@@ -232,7 +240,7 @@ public sealed class ShopSystem(GameAccountRepository accounts, SourceGameConfig 
                 case 20012:
                     {
                         var shop = (int)HandlerHelpers.ReadUInt(b, "shop_id");
-                        var shelf = ShopShelf(s, shop);
+                        var shelf = ShopShelf(s, shop, ownedBefore);
                         var list = b.TryGetValue("buy_goods_list", out var raw) && raw is System.Collections.IEnumerable e ? e.OfType<IReadOnlyDictionary<string, object?>>().ToList() : [];
                         Require(list.Count > 0, "Nothing to buy");
                         foreach (var item in list)
@@ -324,13 +332,16 @@ public sealed class ShopSystem(GameAccountRepository accounts, SourceGameConfig 
             return [HandlerHelpers.ResultOnly(codec, r, cmd + 1, cmd == 20012 ? 12u : 2u)];
         if (unlockedSkins.Count > 0)
             await accounts.UnlockAllSkinsAsync(uid, unlockedSkins, ct);
+        var ownedNow = unlockedSkins.Count > 0 ? await OwnedSkinsAsync(uid, ct) : ownedBefore;
         await accounts.SetJsonAsync(uid, "shop_v1", s, ct);
         var frames = await InventorySync.FramesAsync(accounts, codec, r, c2.Concat(g2).Select(x => x.Item1), ct);
         foreach (var shop in changedShops)
-            frames.Add(new GameResponse(20005, 0, srv, codec.Encode("sc_20005", new Dictionary<string, object?> { ["changed_shop_info"] = ShopInfo(s, shop) })));
+            frames.Add(new GameResponse(20005, 0, srv, codec.Encode("sc_20005", new Dictionary<string, object?> { ["changed_shop_info"] = ShopInfo(s, shop, ownedNow) })));
+        if (cmd != 20016 && unlockedSkins.Count > 0)
+            frames.Add(new GameResponse(20007, 0, srv, DynamicCfgFrame(ownedNow).Item2));
         if (cmd == 20016)
         {
-            frames.Add(new GameResponse(20007, 0, srv, DynamicCfgFrame().Item2));
+            frames.Add(new GameResponse(20007, 0, srv, DynamicCfgFrame(ownedNow).Item2));
             frames.Add(new GameResponse(20009, 0, srv, (await LoginFrameAsync(uid, ct)).Item2));
         }
         if (cmd == 20012 && g2.Any(x => ItemKinds.IsHero(x.Item1) || ItemKinds.IsPiece(x.Item1)))
