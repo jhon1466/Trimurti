@@ -314,7 +314,12 @@ public sealed class LoginBootstrap(GameAccountRepository accounts, ProtoCodec co
                 ["table_setting_module"] = Array.Empty<object>()
             })),
             (32011, codec.Encode("sc_32011", new Dictionary<string, object?> { ["sub_poster_background_list"] = Array.Empty<object>() })),
-            (32051, codec.Encode("sc_32051", new Dictionary<string, object?> { ["list"] = Array.Empty<object>() })),
+            // Owned skins with an avatar gift: the gift comes with the skin (its portrait is in icon_list), so mark it acquired.
+            (32051, codec.Encode("sc_32051", new Dictionary<string, object?>
+            {
+                ["list"] = unlockedSkins.Where(sourceConfig.GetSkinsWithGift().Contains).Distinct().Order()
+                    .Select(sid => (object?)new Dictionary<string, object?> { ["skin_id"] = (uint)sid, ["gift_acquire"] = true }).ToArray()
+            })),
             (53001, codec.Encode("sc_53001", new Dictionary<string, object?> { ["achievement_list"] = Array.Empty<object>(), ["story_line"] = Array.Empty<uint>() })),
             (53003, codec.Encode("sc_53003", new Dictionary<string, object?> { ["achievement_progress"] = Array.Empty<object>() })),
             (12001, codec.Encode("sc_12001", new Dictionary<string, object?> { ["story_list"] = new[] { 1030001, 1030002, 1030003, 1030004, 1030005, 1030006, 1030007 } })),

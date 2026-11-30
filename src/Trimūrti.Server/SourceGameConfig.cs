@@ -205,6 +205,16 @@ public sealed class SourceGameConfig
         return (lv, Math.Clamp(normalizedExp, 0, maxExp));
     }
 
+    /// <summary>Skins that come with an avatar gift (client SkinCfg gift → PORTRAIT id), from skin_portrait_map.json.</summary>
+    public IReadOnlySet<long> GetSkinsWithGift()
+    {
+        var ids = new HashSet<long>();
+        if (Get("skin_portrait_map.json") is { ValueKind: JsonValueKind.Object } map)
+            foreach (var prop in map.EnumerateObject())
+                if (long.TryParse(prop.Name, out var sid)) ids.Add(sid);
+        return ids;
+    }
+
     public IReadOnlyList<uint> GetAllSceneIds()
     {
         var ids = new SortedSet<uint> { 6000u, 6100u };
