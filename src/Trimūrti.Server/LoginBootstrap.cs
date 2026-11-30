@@ -303,7 +303,10 @@ public sealed class LoginBootstrap(GameAccountRepository accounts, ProtoCodec co
                 ["all_foreground_list"] = Array.Empty<uint>(),
                 ["info_list"] = Array.Empty<object>(),
                 ["admitted_suit_reaward_list"] = Array.Empty<object>(),
-                ["game_icon"] = Array.Empty<object>(),
+                // Client game icons (ItemCfg type 28 APP_ICON). PlayerData.GetCurAppIcon takes the first of this list when no
+                // icon was picked, so an empty list breaks HeadIconChangeView (profile icon/frame/card/bubble tabs).
+                ["game_icon"] = new uint[] { 12001, 12002, 12003, 12004, 12005 }
+                    .Select(id => (object)new Dictionary<string, object?> { ["id"] = id, ["lasted_time"] = 0u, ["obtain_time"] = (uint)now }).ToArray(),
                 ["table_setting"] = new Dictionary<string, object?>
                 {
                     ["pattern_id"] = 0u,
