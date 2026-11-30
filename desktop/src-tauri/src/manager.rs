@@ -522,11 +522,21 @@ pub fn launch_game(override_game_dir: Option<String>) -> Result<String, String> 
     if !exe.is_file() {
         return Err(format!("No se encontró {}", exe.display()));
     }
+    // Aether Gazer writes no Unity player log by default: ask for one next to the server log, so a reported problem
+    // always comes with the client side (Lua errors). The previous session is kept as client-prev.log.
+    let logs = server_root(&settings).join("logs");
+    let _ = fs::create_dir_all(&logs);
+    let client_log = logs.join("client.log");
+    if client_log.is_file() {
+        let _ = fs::rename(&client_log, logs.join("client-prev.log"));
+    }
     Command::new(&exe)
         .current_dir(&settings.game_dir)
+        .arg("-logFile")
+        .arg(&client_log)
         .spawn()
         .map_err(|e| format!("No se pudo iniciar AetherGazer.exe: {e}"))?;
-    Ok("Aether Gazer iniciado.".to_string())
+    Ok(format!("Aether Gazer iniciado (registro del juego: {}).", client_log.display()))
 }
 
 pub fn read_log_tail(lines: usize) -> String {
