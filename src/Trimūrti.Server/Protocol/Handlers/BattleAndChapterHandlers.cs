@@ -356,6 +356,8 @@ public static class StageSettleFlow
         var pushes = await InventorySync.FramesAsync(accounts, codec, request, grants.Select(d => d.Item1).Append(4).Append(12), cancellationToken);
         if (stageId < 2000000 && !sweep)
             pushes.Add(new GameResponse(24009, 0, (ushort)(request.ServerIndex + 1), LoginBootstrap.ChapterProgress(codec, lobby.Chapters)));
+        if (LoginBootstrap.IsResourceStage(stageId) && !sweep)
+            pushes.Add(new GameResponse(25009, 0, (ushort)(request.ServerIndex + 1), LoginBootstrap.ResourceProgress(codec, lobby.Chapters)));
         // Tasks: stage clear / clear count / fatigue spent (task_listener.on_stage_pass, on_stamina_cost).
         if (await new TaskSystem(accounts, config, codec).StagePassAsync(request.AccountId, (ushort)(request.ServerIndex + 1), stageId, (int)times, heroes, fatigue, cancellationToken) is { } taskDiff)
             pushes.Add(taskDiff);

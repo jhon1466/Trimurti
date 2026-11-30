@@ -324,6 +324,7 @@ public sealed class LoginBootstrap(GameAccountRepository accounts, ProtoCodec co
             (53003, codec.Encode("sc_53003", new Dictionary<string, object?> { ["achievement_progress"] = Array.Empty<object>() })),
             (12001, codec.Encode("sc_12001", new Dictionary<string, object?> { ["story_list"] = new[] { 1030001, 1030002, 1030003, 1030004, 1030005, 1030006, 1030007 } })),
             (24009, ChapterProgress(codec, lobby.Chapters)),
+            (25009, ResourceProgress(codec, lobby.Chapters)),
                         (13009, codec.Encode("sc_13009", new Dictionary<string, object?> { ["equip_list"] = equipList, ["is_init"] = 0u })),
             (46011, codec.Encode("sc_46011", new Dictionary<string, object?> { ["servant_list"] = servantList })),
             (13057, codec.Encode("sc_13057", new Dictionary<string, object?> { ["type_list"] = sigilExtra.AutoDecompose.OrderBy(x => x).ToArray() })),
@@ -473,7 +474,7 @@ public sealed class LoginBootstrap(GameAccountRepository accounts, ProtoCodec co
     /// </summary>
     private static readonly uint[] FreshPlayerFrames =
     [
-        12023, 12123, 14201, 19029, 24019, 24043, 24045, 24051, 25009, 28019, 28801,
+        12023, 12123, 14201, 19029, 24019, 24043, 24045, 24051, 28019, 28801,
         47001, 47003, 51001, 52001, 52021, 52025, 90007, 90051
     ];
 
@@ -624,6 +625,48 @@ public sealed class LoginBootstrap(GameAccountRepository accounts, ProtoCodec co
         // No guild locally: empty club. 33001 (guild boss) is excluded: an empty one makes GuildAction index ClubBossCfg[0].
         frames.Add((31001, codec.Encode("sc_31001", defaults.Build("sc_31001"))));
         return frames;
+    }
+
+    /// <summary>Resource stages and their unlock rule (client BattleDailyStageCfg / BattleEquipStageCfg
+    /// pre_unlock_id_list, Data/Configs/resource_stage_unlock.json). 203xxxx stages are not in those tables: they are
+    /// grouped by id/10 and open in order.</summary>
+    private static readonly Lazy<(Dictionary<long, long[]> Pre, long[] Other)> ResourceStages = new(() =>
+    {
+        var cfg = Path.Combine(AppContext.BaseDirectory, "Data", "Configs");
+        using var unlock = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(cfg, "resource_stage_unlock.json")));
+        var pre = unlock.RootElement.GetProperty("stages").EnumerateObject().ToDictionary(
+            p => long.Parse(p.Name), p => p.Value.GetProperty("pre").EnumerateArray().Select(x => x.GetInt64()).ToArray());
+        using var drops = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(cfg, "daily_stage_drop_cfg.json")));
+        var other = drops.RootElement.EnumerateObject().Select(p => long.TryParse(p.Name, out var id) ? id : 0)
+            .Where(id => IsResourceStage(id) && !pre.ContainsKey(id)).Order().ToArray();
+        return (pre, other);
+    });
+
+    public static bool IsResourceStage(long id) => id is >= 2010000 and < 2040000;
+
+    /// <summary>sc_25009 daily_battle_list: every resource stage the player has unlocked, with its clear count.
+    /// BattleStageData.InitResourceData opens a resource chapter only when one of its stages is listed, and
+    /// ChapterTools.GetOpenStageList only shows a stage (or the next one after a clear) when it is in this list, so
+    /// unlocked stages go with 0 clears. A stage is unlocked when all of its pre_unlock_id_list stages are cleared.</summary>
+    public static byte[] ResourceProgress(ProtoCodec codec, IReadOnlyList<LobbyChapter> chapters)
+    {
+        var cleared = chapters.Where(c => IsResourceStage(c.Id) && c.ClearTimes > 0).ToDictionary(c => c.Id, c => c.ClearTimes);
+        var (pre, other) = ResourceStages.Value;
+        var open = pre.Where(kv => kv.Value.All(cleared.ContainsKey)).Select(kv => kv.Key).ToList();
+        foreach (var group in other.GroupBy(id => id / 10))
+        {
+            var stages = group.Order().ToArray();
+            for (var i = 0; i < stages.Length; i++)
+                if (i == 0 || cleared.ContainsKey(stages[i - 1])) open.Add(stages[i]);
+        }
+        var ids = open.Concat(cleared.Keys).Distinct().Order();
+        return codec.Encode("sc_25009", new Dictionary<string, object?>
+        {
+            ["daily_battle_list"] = ids.Select(id => (object?)new Dictionary<string, object?>
+            {
+                ["id"] = (uint)id, ["clear_times"] = (uint)cleared.GetValueOrDefault(id)
+            }).ToArray()
+        });
     }
 
     /// <summary>Main-chapter stage ids the client's BattleStageData knows. Other stages (hero trials, events…) are stored
