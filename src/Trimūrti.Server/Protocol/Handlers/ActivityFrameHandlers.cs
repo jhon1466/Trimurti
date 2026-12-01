@@ -123,6 +123,8 @@ public sealed class PlayerFrames(GameAccountRepository accounts, SourceGameConfi
         var equips = SharedConfig.Get("sigil_cfg.json") is { } sig && sig.TryGetProperty("equips", out var eq) ? eq : default;
         bool Omega(int prefab) => equips.ValueKind == JsonValueKind.Object && equips.TryGetProperty(prefab.ToString(), out var row)
             && row.TryGetProperty("race", out var race) && race.GetInt32() != 0;
+        int Suit(int prefab) => equips.ValueKind == JsonValueKind.Object && equips.TryGetProperty(prefab.ToString(), out var row)
+            && row.TryGetProperty("suit", out var suit) ? suit.GetInt32() : prefab;
         var astro = new Dictionary<long, Dictionary<string, int>>();
         var common = new Dictionary<long, Dictionary<string, int>>();
         var omega = new Dictionary<long, Dictionary<string, int>>();
@@ -135,7 +137,10 @@ public sealed class PlayerFrames(GameAccountRepository accounts, SourceGameConfi
         {
             var set = JsonSerializer.Deserialize<List<long>>(astrolabe) ?? [];
             if (set.Count > 0) Add(astro, hero, string.Join(',', set.OrderBy(x => x)));
-            if (sigils.Count == 6) Add(sigils.Any(Omega) ? omega : common, hero, string.Join(',', sigils.OrderByDescending(x => x)));
+            // CultureGravureEquiptInfoItem draws one card per set with at most four pieces (posController_[1..4]);
+            // a build with five or six pieces of one set breaks the 培养攻略 view, so it is not recommended.
+            if (sigils.Count == 6 && sigils.GroupBy(Suit).All(g => g.Count() <= 4))
+                Add(sigils.Any(Omega) ? omega : common, hero, string.Join(',', sigils.OrderByDescending(x => x)));
         }
         static object?[] Rec(Dictionary<long, Dictionary<string, int>> by) => by.OrderBy(h => h.Key).Select(h =>
         {
@@ -150,7 +155,29 @@ public sealed class PlayerFrames(GameAccountRepository accounts, SourceGameConfi
                 }).ToArray()
             };
         }).ToArray();
-        return new() { ["astro"] = Rec(astro), ["common_equip"] = Rec(common), ["omega_equip"] = Rec(omega) };
+        // Base: the client's own recommendation data (culture_gravure_12097.json, every hero). Builds from this server's
+        // players only fill heroes that data does not cover.
+        object?[] Merge(string key, object?[] own)
+        {
+            var baseList = SharedConfig.Get("culture_gravure_12097.json") is { } cg && cg.TryGetProperty(key, out var arr)
+                ? arr.EnumerateArray().Select(h => new Dictionary<string, object?>
+                {
+                    ["id"] = h.GetProperty("id").GetUInt32(),
+                    // That data comes from a newer client: sets with sigils this client's EquipCfg lacks are left out
+                    // (CultureGravureEquiptInfoItem indexes EquipCfg[id] without a nil check).
+                    ["rate_list"] = h.GetProperty("rate_list").EnumerateArray()
+                        .Where(r => key == "astro" || r.GetProperty("id_list").EnumerateArray().All(x => equips.ValueKind == JsonValueKind.Object && equips.TryGetProperty(x.GetUInt32().ToString(), out _)))
+                        .Select(r => (object?)new Dictionary<string, object?>
+                    {
+                        ["rate"] = r.GetProperty("rate").GetUInt32(),
+                        ["id_list"] = r.GetProperty("id_list").EnumerateArray().Select(x => (object?)x.GetUInt32()).ToArray()
+                    }).ToArray()
+                }).Where(h => ((object?[])h["rate_list"]!).Length > 0).ToList()
+                : [];
+            var known = baseList.Select(h => (uint)h["id"]!).ToHashSet();
+            return baseList.Select(h => (object?)h).Concat(own.Where(o => o is Dictionary<string, object?> d && !known.Contains((uint)d["id"]!))).ToArray();
+        }
+        return new() { ["astro"] = Merge("astro", Rec(astro)), ["common_equip"] = Merge("common_equip", Rec(common)), ["omega_equip"] = Merge("omega_equip", Rec(omega)) };
     }
 
     // ---------------- hero trial battles (rewards come from 11036, the stage itself drops nothing) ----------------
