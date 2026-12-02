@@ -33,23 +33,13 @@ public sealed partial class GameAccountRepository
                 up.Transaction = transaction;
                 up.CommandText = """
                     INSERT INTO hero_archive_state(uid, archive_id, exp, text_list_json, video_list_json)
-                    VALUES($uid, $aid, $exp, '[]', '[]')
-                    ON CONFLICT(uid, archive_id) DO UPDATE SET exp = exp + $exp
+                    VALUES($uid, $aid, MIN(1000, $exp), '[]', '[]')
+                    ON CONFLICT(uid, archive_id) DO UPDATE SET exp = MIN(1000, exp + $exp)
                     """;
                 up.Parameters.AddWithValue("$uid", uid);
                 up.Parameters.AddWithValue("$aid", archiveId);
                 up.Parameters.AddWithValue("$exp", exp);
                 await up.ExecuteNonQueryAsync(ct);
-            }
-            await using (var hero = connection.CreateCommand())
-            {
-                hero.Transaction = transaction;
-                hero.CommandText = "UPDATE hero SET trust_exp=COALESCE(trust_exp,0)+$exp, trust_level=MIN(5, 1 + (COALESCE(trust_exp,0)+$exp)/500), update_ts=$ts WHERE uid=$uid AND id=$aid";
-                hero.Parameters.AddWithValue("$uid", uid);
-                hero.Parameters.AddWithValue("$aid", archiveId);
-                hero.Parameters.AddWithValue("$exp", exp);
-                hero.Parameters.AddWithValue("$ts", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-                await hero.ExecuteNonQueryAsync(ct);
             }
             await transaction.CommitAsync(ct);
         }

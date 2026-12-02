@@ -1393,7 +1393,7 @@ public sealed partial class GameAccountRepository
             INSERT INTO hero(uid,id,level,star,exp,skill_list,weapon_exp,weapon_break,weapon_servant_uid,servant,
                 using_astrolabe,unlock_astrolabe,using_skin,break_level,exclusive_skill_list,weapon_module_level,
                 skill_intensify,battle_using_skin,clear_times,unlock,equip_slot,module_level,module_assignment,chip_state,update_ts,name,trust_level,trust_mood)
-            VALUES($uid,$id,1,$star,0,$skills,0,0,0,'[]','[]','[]',$id,0,'[]',0,'[]',$id,0,1,'[]',0,0,'[]',$now,'',1,1)
+            VALUES($uid,$id,1,$star,0,$skills,0,0,0,'[]','[]','[]',$id,0,'[]',0,'[]',$id,0,1,'[]',0,0,'[]',$now,'',0,1)
             """;
         cmd.Parameters.AddWithValue("$uid", uid);
         cmd.Parameters.AddWithValue("$id", heroId);

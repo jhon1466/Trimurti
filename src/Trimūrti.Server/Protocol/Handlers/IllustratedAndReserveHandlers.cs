@@ -118,6 +118,92 @@ public sealed class IllustratedHandler(uint command, GameAccountRepository accou
         public List<uint> ViewedIds { get; set; } = [];
         public List<uint> Favorites { get; set; } = [];
         public List<string> ClaimedRaceTiers { get; set; } = [];
+        public List<uint> UnlockedPics { get; set; } = [];
+    }
+
+    public static async Task<GameResponse?> UnlockByStoriesAsync(
+        GameAccountRepository accounts, SourceGameConfig config, ProtoCodec codec, long uid, ushort srv,
+        IEnumerable<long> storyIds, CancellationToken ct)
+    {
+        if (config.Get("illustrated_meta.json") is not { } meta || !meta.TryGetProperty("story_to_pics", out var map))
+            return null;
+        var st = await accounts.GetJsonAsync<State>(uid, Kind, ct) ?? new State();
+        var added = new List<uint>();
+        foreach (var sid in storyIds)
+        {
+            if (sid <= 0 || !map.TryGetProperty(sid.ToString(), out var arr)) continue;
+            foreach (var el in arr.EnumerateArray())
+            {
+                var pic = el.GetUInt32();
+                if (pic > 0 && !st.UnlockedPics.Contains(pic))
+                {
+                    st.UnlockedPics.Add(pic);
+                    added.Add(pic);
+                }
+            }
+        }
+        if (added.Count == 0) return null;
+        await accounts.SetJsonAsync(uid, Kind, st, ct);
+        return new GameResponse(52011, 0, srv, codec.Encode("sc_52011", new Dictionary<string, object?>
+        {
+            ["inbetweening_info"] = added.Select(id => (object)new Dictionary<string, object?>
+            {
+                ["id"] = id,
+                ["is_receive"] = st.ClaimedRewards.Contains(id) ? 1u : 0u,
+                ["is_view"] = st.ViewedIds.Contains(id) ? 1u : 0u
+            }).ToArray()
+        }));
+    }
+
+    public static async Task<byte[]> BuildLoginFrameAsync(
+        GameAccountRepository accounts, SourceGameConfig config, ProtoCodec codec, long uid,
+        IEnumerable<uint> archiveVideos, IEnumerable<long> clearedStages, CancellationToken ct)
+    {
+        var st = await accounts.GetJsonAsync<State>(uid, Kind, ct) ?? new State();
+        var dirty = false;
+        if (config.Get("illustrated_meta.json") is { } meta)
+        {
+            if (meta.TryGetProperty("story_to_pics", out var s2p))
+            {
+                foreach (var vid in archiveVideos)
+                {
+                    if (!s2p.TryGetProperty(vid.ToString(), out var arr)) continue;
+                    foreach (var el in arr.EnumerateArray())
+                    {
+                        var pic = el.GetUInt32();
+                        if (pic > 0 && !st.UnlockedPics.Contains(pic)) { st.UnlockedPics.Add(pic); dirty = true; }
+                    }
+                }
+            }
+            if (meta.TryGetProperty("stage_to_pics", out var st2p))
+            {
+                foreach (var stageId in clearedStages)
+                {
+                    if (!st2p.TryGetProperty(stageId.ToString(), out var arr)) continue;
+                    foreach (var el in arr.EnumerateArray())
+                    {
+                        var pic = el.GetUInt32();
+                        if (pic > 0 && !st.UnlockedPics.Contains(pic)) { st.UnlockedPics.Add(pic); dirty = true; }
+                    }
+                }
+            }
+        }
+        if (dirty) await accounts.SetJsonAsync(uid, Kind, st, ct);
+        return codec.Encode("sc_52001", new Dictionary<string, object?>
+        {
+            ["intelligence_reward"] = Array.Empty<object>(),
+            ["enemy_info"] = Array.Empty<object>(),
+            ["servant_info"] = Array.Empty<object>(),
+            ["equip_info"] = Array.Empty<object>(),
+            ["plot_info"] = Array.Empty<object>(),
+            ["inbetweening_info"] = st.UnlockedPics.Order().Select(id => (object)new Dictionary<string, object?>
+            {
+                ["id"] = id,
+                ["is_receive"] = st.ClaimedRewards.Contains(id) ? 1u : 0u,
+                ["is_view"] = st.ViewedIds.Contains(id) ? 1u : 0u
+            }).ToArray(),
+            ["affix_info"] = Array.Empty<object>()
+        });
     }
 
     public async ValueTask<IReadOnlyList<GameResponse>> HandleAsync(GameRequest request, CancellationToken cancellationToken)
@@ -133,7 +219,25 @@ public sealed class IllustratedHandler(uint command, GameAccountRepository accou
                 if (newly.Count > 0)
                 {
                     st.ClaimedRewards.AddRange(newly);
-                    var rewards = new (long, long)[] { (1, 20L * newly.Count) };
+                    var picInfo = new SourceGameConfig().Get("illustrated_meta.json") is { } meta && meta.TryGetProperty("pic_info", out var pi) ? pi : default;
+                    var rewardTotals = new Dictionary<long, long>();
+                    foreach (var id in newly)
+                    {
+                        var found = false;
+                        if (picInfo.ValueKind == System.Text.Json.JsonValueKind.Object && picInfo.TryGetProperty(id.ToString(), out var row)
+                            && row.TryGetProperty("rewards", out var rw) && rw.ValueKind == System.Text.Json.JsonValueKind.Array)
+                        {
+                            foreach (var pair in rw.EnumerateArray())
+                            {
+                                if (pair.ValueKind != System.Text.Json.JsonValueKind.Array || pair.GetArrayLength() < 2) continue;
+                                var item = pair[0].GetInt64();
+                                var num = pair[1].GetInt64();
+                                if (item > 0 && num > 0) { rewardTotals[item] = rewardTotals.GetValueOrDefault(item) + num; found = true; }
+                            }
+                        }
+                        if (!found) rewardTotals[1] = rewardTotals.GetValueOrDefault(1) + 20L;
+                    }
+                    var rewards = rewardTotals.Select(kv => (kv.Key, kv.Value)).ToArray();
                     var granted = await accounts.GrantItemsAsync(uid, rewards, cancellationToken);
                     await accounts.SetJsonAsync(uid, Kind, st, cancellationToken);
                     var frames = await InventorySync.FramesAsync(accounts, codec, request, granted.Select(x => x.Item1), cancellationToken);

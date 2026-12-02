@@ -1,7 +1,7 @@
 namespace Trimūrti.Server.Protocol.Handlers;
 
-/// <summary>Persists story plot progress (12002 -> 12003).</summary>
-public sealed class StoryProgressHandler(GameAccountRepository accounts, ProtoCodec codec) : IGameCommandHandler
+/// <summary>Persists story plot progress (12002 -> 12003) and pushes any newly unlocked illustrations (52011).</summary>
+public sealed class StoryProgressHandler(GameAccountRepository accounts, SourceGameConfig config, ProtoCodec codec) : IGameCommandHandler
 {
     public uint Command => 12002;
 
@@ -9,7 +9,10 @@ public sealed class StoryProgressHandler(GameAccountRepository accounts, ProtoCo
     {
         var storyId = (int)HandlerHelpers.ReadUInt(request.Body, "story_id");
         var ok = await accounts.UpdatePlotProgressAsync(request.AccountId, storyId, cancellationToken);
-        return [HandlerHelpers.ResultOnly(codec, request, 12003, ok ? 0u : 2u)];
+        var frames = new List<GameResponse> { HandlerHelpers.ResultOnly(codec, request, 12003, ok ? 0u : 2u) };
+        if (ok && await IllustratedHandler.UnlockByStoriesAsync(accounts, config, codec, request.AccountId, (ushort)(request.ServerIndex + 1), [storyId], cancellationToken) is { } picPush)
+            frames.Add(picPush);
+        return frames;
     }
 }
 

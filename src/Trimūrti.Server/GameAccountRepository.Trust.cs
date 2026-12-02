@@ -81,4 +81,75 @@ public sealed partial class GameAccountRepository
         }
         finally { _writeGate.Release(); }
     }
+
+    /// <summary>
+    /// Repairs legacy hero trust rows created with trust_level=1 (or corrupted by dorm feeding):
+    /// heroes without Tier-2 trust support (HeroTrustCfg) must have trust_level=0, and heroes that
+    /// were inserted at trust_level=1/trust_exp=0 before maxing Tier-1 archive exp (1000) reset to 0.
+    /// </summary>
+    public async Task NormalizeHeroTrustAsync(long uid, IReadOnlySet<long> supportedTrustHeroes,
+        IReadOnlyDictionary<long, long> heroToArchive, CancellationToken ct = default)
+    {
+        if (uid <= 0) return;
+        await _writeGate.WaitAsync(ct);
+        try
+        {
+            await using var c = await OpenAsync(ct);
+            await EnsureHeroArchiveStateTableAsync(c, ct);
+            var archiveExp = new Dictionary<long, int>();
+            await using (var q = c.CreateCommand())
+            {
+                q.CommandText = "SELECT archive_id, exp FROM hero_archive_state WHERE uid=$uid";
+                q.Parameters.AddWithValue("$uid", uid);
+                await using var r = await q.ExecuteReaderAsync(ct);
+                while (await r.ReadAsync(ct)) archiveExp[r.GetInt64(0)] = (int)r.GetInt64(1);
+            }
+
+            var toReset = new List<long>();
+            await using (var q = c.CreateCommand())
+            {
+                q.CommandText = "SELECT id, COALESCE(trust_level,0), COALESCE(trust_exp,0) FROM hero WHERE uid=$uid AND COALESCE(trust_level,0) > 0";
+                q.Parameters.AddWithValue("$uid", uid);
+                await using var r = await q.ExecuteReaderAsync(ct);
+                while (await r.ReadAsync(ct))
+                {
+                    var id = r.GetInt64(0);
+                    var level = (int)r.GetInt64(1);
+                    var exp = (int)r.GetInt64(2);
+                    if (!supportedTrustHeroes.Contains(id))
+                    {
+                        toReset.Add(id);
+                        continue;
+                    }
+                    var arch = heroToArchive.GetValueOrDefault(id, id);
+                    if (level == 1 && exp == 0 && archiveExp.GetValueOrDefault(arch) < 1000)
+                        toReset.Add(id);
+                }
+            }
+
+            var hasOverCap = archiveExp.Values.Any(v => v > 1000);
+            if (toReset.Count == 0 && !hasOverCap) return;
+
+            await using var tx = (SqliteTransaction)await c.BeginTransactionAsync(ct);
+            if (hasOverCap)
+            {
+                await using var cap = c.CreateCommand();
+                cap.Transaction = tx;
+                cap.CommandText = "UPDATE hero_archive_state SET exp=1000 WHERE uid=$uid AND exp>1000";
+                cap.Parameters.AddWithValue("$uid", uid);
+                await cap.ExecuteNonQueryAsync(ct);
+            }
+            foreach (var id in toReset)
+            {
+                await using var up = c.CreateCommand();
+                up.Transaction = tx;
+                up.CommandText = "UPDATE hero SET trust_level=0, trust_exp=0 WHERE uid=$uid AND id=$id";
+                up.Parameters.AddWithValue("$uid", uid);
+                up.Parameters.AddWithValue("$id", id);
+                await up.ExecuteNonQueryAsync(ct);
+            }
+            await tx.CommitAsync(ct);
+        }
+        finally { _writeGate.Release(); }
+    }
 }

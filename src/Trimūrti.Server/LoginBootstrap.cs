@@ -121,6 +121,7 @@ public sealed class LoginBootstrap(GameAccountRepository accounts, ProtoCodec co
 
     public async Task<IReadOnlyList<GameResponse>> BuildAsync(long uid, ushort index, ushort serverIndex, CancellationToken cancellationToken)
     {
+        await new Protocol.Handlers.TrustSystem(accounts, new SourceGameConfig(), codec).RepairTrustAsync(uid, cancellationToken);
         var state = await accounts.GetInitialLoginStateAsync(uid, cancellationToken);
         if (state is null)
         {
@@ -325,6 +326,8 @@ public sealed class LoginBootstrap(GameAccountRepository accounts, ProtoCodec co
             })),
             (53001, codec.Encode("sc_53001", new Dictionary<string, object?> { ["achievement_list"] = Array.Empty<object>(), ["story_line"] = Array.Empty<uint>() })),
             (53003, codec.Encode("sc_53003", new Dictionary<string, object?> { ["achievement_progress"] = Array.Empty<object>() })),
+            (52001, await Protocol.Handlers.IllustratedHandler.BuildLoginFrameAsync(accounts, sourceConfig, codec, uid,
+                archives.SelectMany(a => a.VideoList), lobby.Chapters.Where(c => c.ClearTimes > 0).Select(c => c.Id), cancellationToken)),
             (12001, codec.Encode("sc_12001", new Dictionary<string, object?> { ["story_list"] = new[] { 1030001, 1030002, 1030003, 1030004, 1030005, 1030006, 1030007 } })),
             (24009, ChapterProgress(codec, lobby.Chapters)),
             (25009, ResourceProgress(codec, lobby.Chapters)),
@@ -478,7 +481,7 @@ public sealed class LoginBootstrap(GameAccountRepository accounts, ProtoCodec co
     private static readonly uint[] FreshPlayerFrames =
     [
         12023, 12123, 14201, 19029, 24019, 24043, 24045, 24051, 28019, 28801,
-        47001, 47003, 51001, 52001, 52021, 52025, 90007, 90051
+        47001, 47003, 51001, 52021, 52025, 90007, 90051
     ];
 
     /// <summary>Base chat emoji set unlocked for every account (Alpha-Persei generator 12039).</summary>

@@ -40,6 +40,13 @@ public sealed class TrustSystem(GameAccountRepository accounts, SourceGameConfig
         return x;
     }
 
+    public async Task RepairTrustAsync(long uid, CancellationToken ct)
+    {
+        var supported = Cfg.GetProperty("trust").EnumerateObject().Select(p => long.Parse(p.Name)).ToHashSet();
+        var heroToArchive = Cfg.GetProperty("hero_to_archive").EnumerateObject().ToDictionary(p => long.Parse(p.Name), p => p.Value.GetInt64());
+        await accounts.NormalizeHeroTrustAsync(uid, supported, heroToArchive, ct);
+    }
+
     public async Task<(uint, byte[])> ExchangeFrameAsync(long uid, CancellationToken ct)
     {
         var x = await ExtraAsync(uid, ct);
@@ -88,6 +95,7 @@ public sealed class TrustSystem(GameAccountRepository accounts, SourceGameConfig
         ArchiveRow? archive = null;
         Extra? extra = null;
         long touchedHero = 0;
+        var viewedVideos = new List<long>();
         try
         {
             async Task<List<long>> OwnedForms(long arch)
@@ -143,6 +151,7 @@ public sealed class TrustSystem(GameAccountRepository accounts, SourceGameConfig
                             var i = plots.IndexOf(id);
                             Require(i >= 0 && archive.Exp >= PlotGates[Math.Min(i, PlotGates.Length - 1)] && plots.Take(i).All(seen.Contains), "Story locked");
                             seen.Add(id);
+                            viewedVideos.Add(id);
                         }
                         archive = archive with { Videos = plots.Where(seen.Contains).ToList() };
                         break;
@@ -267,6 +276,8 @@ public sealed class TrustSystem(GameAccountRepository accounts, SourceGameConfig
         frames.Add(HandlerHelpers.Reply(codec, r, cmd + 1, reply));   // ACK before the authoritative 14007 (as the hero ops)
         if (touchedHero != 0 && await LoginBootstrap.BuildSingleHeroNetRecAsync(accounts, uid, touchedHero, ct) is { } rec)
             frames.Add(new GameResponse(14007, 0, srv, codec.Encode("sc_14007", new Dictionary<string, object?> { ["hero"] = rec })));
+        if (viewedVideos.Count > 0 && await IllustratedHandler.UnlockByStoriesAsync(accounts, config, codec, uid, srv, viewedVideos, ct) is { } picPush)
+            frames.Add(picPush);
         return frames;
     }
 
