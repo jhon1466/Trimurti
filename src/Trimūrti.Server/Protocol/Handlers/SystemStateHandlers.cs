@@ -42,8 +42,9 @@ public sealed class SystemStates(GameAccountRepository accounts, SourceGameConfi
     private const string Kind = "system_states_v1";
     private JsonElement Cfg => config.Get("battle_system_cfg.json") ?? throw new ModeError("Missing battle_system_cfg.json");
 
-    private static long Today => (long)Math.Floor((GameClock.Now - TimeSpan.FromHours(5)).ToUnixTimeSeconds() / 86400.0);
-    private static uint NextDay => (uint)((Today + 1) * 86400 + 5 * 3600);
+    private const uint DefaultEquipSuit = 51;
+    private static long Today => GameClock.TodayStartUnix / 86400;
+    private static uint NextDay => (uint)(GameClock.TodayStartUnix + 86400);
 
     private async Task<State> LoadAsync(long uid, CancellationToken ct)
     {
@@ -69,8 +70,7 @@ public sealed class SystemStates(GameAccountRepository accounts, SourceGameConfi
     private uint EquipBase()
     {
         var groups = Cfg.GetProperty("battle_equip").GetProperty("groups").EnumerateArray().Select(x => x.GetUInt32()).ToList();
-        var day = GameClock.Now - TimeSpan.FromHours(5);
-        return groups[(((int)day.DayOfWeek + 6) % 7) % groups.Count];
+        return groups[(((int)GameClock.Today.DayOfWeek + 6) % 7) % groups.Count];
     }
 
     private static Dictionary<string, object?> EnchantRec(Enchant e) => new()
@@ -81,7 +81,7 @@ public sealed class SystemStates(GameAccountRepository accounts, SourceGameConfi
 
     private Dictionary<string, object?> EquipRec(Equip e) => new()
     {
-        ["stage_base_id"] = EquipBase(), ["equip_suit_id"] = e.Suit, ["next_refresh_time"] = NextDay,
+        ["stage_base_id"] = EquipBase(), ["equip_suit_id"] = e.Suit != 0 ? e.Suit : DefaultEquipSuit, ["next_refresh_time"] = NextDay,
         ["insure_list"] = e.Insure.OrderBy(x => x.Key).Select(x => (object?)new Dictionary<string, object?> { ["difficulty"] = x.Key, ["insure_times"] = x.Value }).ToArray()
     };
 
@@ -159,8 +159,11 @@ public sealed class SystemStates(GameAccountRepository accounts, SourceGameConfi
                 break;
             }
             case 43002:
-                frames.Add(new GameResponse(43001, 0, srv, codec.Encode("sc_43001", EquipRec(s.Equip))));
-                break;
+                return
+                [
+                    HandlerHelpers.Reply(codec, r, 43003, reply),
+                    new GameResponse(43001, 0, srv, codec.Encode("sc_43001", EquipRec(s.Equip)))
+                ];
             case 43004:
             {
                 var suit = HandlerHelpers.ReadUInt(r.Body, "equip_suit_id");
