@@ -95,6 +95,63 @@ public sealed class SystemStates(GameAccountRepository accounts, SourceGameConfi
     };
 
     /// <summary>
+    /// Expands auto-open sigil drop items (35101..35105, sub_type 511) in 装备战 stages into real sigil prefabs
+    /// of the player's chosen UP suit (43004) so clearing 镌铭 actually drops the selected token set.
+    /// </summary>
+    public static async Task<List<RunDrops>> ExpandBattleEquipDropsAsync(
+        GameAccountRepository accounts, SourceGameConfig config, long uid, long stage,
+        List<RunDrops> runs, Random rng, CancellationToken ct)
+    {
+        if (config.Get("battle_system_cfg.json") is not { } cfg
+            || !cfg.GetProperty("battle_equip").GetProperty("stages").EnumerateArray().Any(x => x.GetInt64() == stage))
+            return runs;
+        var usable = config.Get("item_usable_cfg.json");
+        if (usable is not { ValueKind: JsonValueKind.Object } uMap) return runs;
+        var s = await accounts.GetJsonAsync<State>(uid, Kind, ct) ?? new State();
+        var suit = s.Equip.Suit != 0 ? s.Equip.Suit : DefaultEquipSuit;
+
+        List<(long, long)> Expand(IReadOnlyList<(long ItemId, long Count)> list)
+        {
+            var outList = new List<(long, long)>(list.Count);
+            foreach (var (itemId, count) in list)
+            {
+                if (uMap.TryGetProperty(itemId.ToString(), out var row)
+                    && row.TryGetProperty("sub_type", out var st) && st.GetInt32() == 511
+                    && row.TryGetProperty("param", out var param) && param.ValueKind == JsonValueKind.Array)
+                {
+                    var weights = param.EnumerateArray()
+                        .Where(p => p.ValueKind == JsonValueKind.Array && p.GetArrayLength() >= 2)
+                        .Select(p => (Star: p[0].GetInt32(), Weight: p[1].GetInt32()))
+                        .Where(x => x.Star is >= 2 and <= 5 && x.Weight > 0)
+                        .ToArray();
+                    var totalWeight = weights.Sum(x => x.Weight);
+                    if (totalWeight > 0)
+                    {
+                        for (var i = 0; i < count; i++)
+                        {
+                            var pick = rng.Next(totalWeight);
+                            var star = weights[^1].Star;
+                            foreach (var w in weights)
+                            {
+                                pick -= w.Weight;
+                                if (pick < 0) { star = w.Star; break; }
+                            }
+                            var pos = rng.Next(1, 7);
+                            var prefab = star * 100000L + pos * 10000L + suit;
+                            outList.Add((prefab, 1));
+                        }
+                        continue;
+                    }
+                }
+                outList.Add((itemId, count));
+            }
+            return outList;
+        }
+
+        return runs.Select(r => new RunDrops(Expand(r.Gain), Expand(r.Extra))).ToList();
+    }
+
+    /// <summary>
     /// 装备战 guarantee counters, as BattleEquipAction.CaculateGuaranteeNum: for each battle of a BattleEquipStageCfg stage
     /// (difficulty = stage % 10, BattleInstance.GetHardLevel), a 5-star equip among the drops resets that difficulty's
     /// counter to 0, otherwise it grows by 1.
@@ -167,7 +224,12 @@ public sealed class SystemStates(GameAccountRepository accounts, SourceGameConfi
             case 43004:
             {
                 var suit = HandlerHelpers.ReadUInt(r.Body, "equip_suit_id");
-                if (suit != 0 && config.Get("equip_suit_pos_map.json") is { } map && !map.EnumerateObject().Any(e => e.Value.TryGetProperty("suit", out var v) && v.GetInt64() == suit)) { reply["result"] = 1u; break; }
+                if (suit != 0 && config.Get("sigil_cfg.json") is { } sig && sig.TryGetProperty("suits", out var suits)
+                    && !suits.TryGetProperty(suit.ToString(), out _))
+                {
+                    reply["result"] = 1u;
+                    break;
+                }
                 s.Equip.Suit = suit;
                 break;
             }

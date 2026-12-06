@@ -48,12 +48,15 @@ internal static class InventorySync
             if (await LoginBootstrap.BuildSingleHeroNetRecAsync(accounts, request.AccountId, heroId, ct) is { } heroRec)
                 frames.Add(new GameResponse(14007, 0, srv, codec.Encode("sc_14007", new Dictionary<string, object?> { ["hero"] = heroRec })));
 
-        if (ids.Any(ItemKinds.IsPiece))
+        var pieceHeroIds = ids.Where(ItemKinds.IsPiece).Select(id => id - 10000).ToHashSet();
+        if (pieceHeroIds.Count > 0)
         {
-            var pieces = await accounts.GetHeroPiecesAsync(request.AccountId, ct);
+            var pieceMap = (await accounts.GetHeroPiecesAsync(request.AccountId, ct)).ToDictionary(p => p.Hero, p => p.Num);
+            foreach (var hid in pieceHeroIds) pieceMap.TryAdd(hid, 0);
             frames.Add(new GameResponse(14019, 0, srv, codec.Encode("sc_14019", new Dictionary<string, object?>
             {
-                ["piece_list"] = pieces.Select(p => (object)new Dictionary<string, object?> { ["id"] = (uint)p.Hero, ["num"] = (uint)p.Num }).ToArray()
+                ["piece_list"] = pieceMap.OrderBy(kv => kv.Key)
+                    .Select(kv => (object)new Dictionary<string, object?> { ["id"] = (uint)kv.Key, ["num"] = (uint)kv.Value }).ToArray()
             })));
         }
 

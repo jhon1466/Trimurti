@@ -384,7 +384,7 @@ public sealed class HeroGrowth(GameAccountRepository accounts, SourceGameConfig 
             return [HandlerHelpers.ResultOnly(codec, r, cmd + 1, 2)];
 
         var frames = await InventorySync.FramesAsync(accounts, codec, r, c2.Concat(g2).Select(x => x.Item1), ct);
-        if (pieces)
+        if (pieces && !c2.Concat(g2).Any(x => ItemKinds.IsPiece(x.Item1)))
             frames.Add(new GameResponse(14019, 0, srv, codec.Encode("sc_14019", new Dictionary<string, object?>
             { ["piece_list"] = (await accounts.GetHeroPiecesAsync(uid, ct)).Select(p => (object)new Dictionary<string, object?> { ["id"] = (uint)p.Hero, ["num"] = (uint)p.Num }).ToArray() })));
         // Alpha-Persei hero_service / test_hero_response_boundary: level-up and breakthrough answer ACK first, then the

@@ -343,6 +343,7 @@ public static class StageSettleFlow
         var firstClear = !sweep && (previous is null || previous.ClearTimes == 0);
         var runs = new List<RunDrops>();
         for (var t = 0; t < times; t++) runs.Add(rules.RollDrops(stageId, firstClear && t == 0, Random.Shared));
+        runs = await SystemStates.ExpandBattleEquipDropsAsync(accounts, config, request.AccountId, stageId, runs, Random.Shared, cancellationToken);
         var grants = runs.SelectMany(r => r.Gain.Concat(r.Extra)).GroupBy(x => x.ItemId).Select(g => (g.Key, g.Sum(x => x.Count))).ToArray();
         var fatigue = rules.StaminaCost(stageId, firstClear || sweep) * (int)times;
         var grantExp = rules.GrantsExp(stageId, firstClear);

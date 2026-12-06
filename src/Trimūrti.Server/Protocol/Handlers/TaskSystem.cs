@@ -253,8 +253,39 @@ public sealed class TaskSystem(GameAccountRepository accounts, SourceGameConfig 
             case 28014:
                 {
                     var ids = HandlerHelpers.ReadIdList(r.Body, "id_list");
-                    var targets = ids.Count > 0 ? ids : s.Tasks.Keys.Where(k => Claimable(s, k)).ToList();
+                    var type = (int)HandlerHelpers.ReadUInt(r.Body, "type");
+                    var targets = ids.Count > 0
+                        ? ids
+                        : s.Tasks.Keys.Where(k => Claimable(s, k) && (type == 0 || (Cfg(k) is { } c && I(c, "type") == type))).ToList();
                     (items, changes) = Claim(s, targets);
+                    var ptIds = new HashSet<int>();
+                    if (type == 6) ptIds.Add(1);
+                    else if (type == 5) ptIds.Add(3);
+                    foreach (var tid in targets)
+                    {
+                        if (Cfg(tid) is not { } tc) continue;
+                        var t = I(tc, "type");
+                        if (t == 6) ptIds.Add(1);
+                        else if (t == 5) ptIds.Add(3);
+                    }
+                    if (PtCfg.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var ptId in ptIds)
+                        {
+                            if (!s.Points.TryGetValue(ptId, out var pt)) continue;
+                            if (!PtCfg.TryGetProperty(ptId.ToString(), out var pc)
+                                || !pc.TryGetProperty("target", out var targetArr)
+                                || !pc.TryGetProperty("rewards", out var rwMap)) continue;
+                            foreach (var tEl in targetArr.EnumerateArray())
+                            {
+                                var need = tEl.GetInt64();
+                                if (need <= 0 || pt.Point < need || pt.Got.Contains(need)) continue;
+                                pt.Got.Add(need);
+                                if (rwMap.TryGetProperty(need.ToString(), out var rw))
+                                    items.AddRange(rw.EnumerateArray().Select(x => (x.GetProperty("id").GetInt64(), x.GetProperty("num").GetInt64())));
+                            }
+                        }
+                    }
                     touchedPoints = true;
                     break;
                 }
